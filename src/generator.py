@@ -21,19 +21,19 @@ from src.search import get_live_news_context
 client = OpenAI(
     api_key=OPENAI_API_KEY,
     base_url=OPENROUTER_BASE_URL,
+    timeout=90.0,
+    max_retries=2,
 )
 
 
 def generate_quiz(sport, difficulty):
     """
-    Generate four sports quiz questions using:
-    1. Historical facts from ChromaDB
-    2. Latest sports news from DDGS
-    3. OpenRouter LLM
+    Generate four concise sports quiz questions using
+    historical ChromaDB facts and live sports news.
     """
 
     try:
-        # Step 1: Retrieve historical facts
+        # 1. Retrieve historical sports facts
         historical = search_historical_facts(
             sport=sport,
             query=f"{sport} history records championships",
@@ -43,69 +43,63 @@ def generate_quiz(sport, difficulty):
         if isinstance(historical, list):
             history_text = "\n".join(str(item) for item in historical)
         else:
-            history_text = str(historical)
+            history_text = str(historical or "")
 
         if not history_text.strip():
-            history_text = f"No historical facts found for {sport}."
+            history_text = "No historical facts were retrieved."
 
-        # Step 2: Retrieve latest sports news
-        latest_news = get_live_news_context(sport)
+        # 2. Retrieve latest sports news
+        try:
+            latest_news = get_live_news_context(sport)
+        except Exception as error:
+            print(f"News retrieval warning: {error}")
+            latest_news = "Latest news is currently unavailable."
 
         if not latest_news:
-            latest_news = f"No recent {sport} news was found."
+            latest_news = "Latest news is currently unavailable."
 
-        # Step 3: Combine retrieved context
+        # Keep context compact to avoid using too many tokens
         context = f"""
-HISTORICAL SPORTS FACTS
-----------------------
-{history_text}
+HISTORICAL FACTS:
+{history_text[:3500]}
 
-LATEST SPORTS NEWS
-------------------
-{latest_news}
+LATEST SPORTS NEWS:
+{str(latest_news)[:2500]}
 """
 
-        # Step 4: System prompt
+        # 3. Prompts
         system_prompt = """
-You are an expert sports quiz generator.
+You are a reliable sports quiz generator.
 
-Create accurate and interesting multiple-choice sports questions.
-
-Use the supplied context as your factual source.
-Do not invent statistics, dates, winners, or records.
-
-Return questions in a clear and readable format.
+Generate accurate multiple-choice questions.
+Use the supplied context for factual information.
+Do not invent facts or statistics.
+Keep questions and explanations concise.
 """
 
-        # Step 5: User prompt
         user_prompt = f"""
-Generate exactly 4 multiple-choice quiz questions.
+Create exactly 4 multiple-choice questions.
 
 Sport: {sport}
 Difficulty: {difficulty}
 
-Use both historical facts and recent news where relevant.
+Use this format:
 
-Follow this exact format:
+Question 1: Question text
+A) Option
+B) Option
+C) Option
+D) Option
+Correct Answer: A) Answer
+Explanation: One short sentence.
 
-Question 1: [Question]
+Repeat for Questions 2, 3 and 4.
 
-A) Option one
-B) Option two
-C) Option three
-D) Option four
-
-Correct Answer: [Option and answer]
-
-Explanation: [Short explanation]
-
-Repeat this format for all 4 questions.
-
-Context:
+Use the supplied context:
 {context}
 """
 
-        # Step 6: Call OpenRouter
+        # 4. Generate quiz
         response = client.chat.completions.create(
             model=DEFAULT_MODEL,
             messages=[
@@ -118,45 +112,48 @@ Context:
                     "content": user_prompt,
                 },
             ],
-            temperature=0.5,
-            max_tokens=1500,
+            temperature=0.3,
+            max_tokens=4000,
         )
 
-        # Step 7: Extract response
+        # 5. Validate response
         if not response.choices:
-            raise ValueError("The AI model returned no choices.")
+            return "The AI model did not return any quiz questions."
 
         choice = response.choices[0]
-        message = choice.message
-        content = message.content
+        content = choice.message.content
 
-        # Step 8: Handle empty response
         if not content or not content.strip():
-            finish_reason = choice.finish_reason
+            return (
+                "The AI returned an empty response. "
+                f"Finish reason: {choice.finish_reason}. "
+                "Please try again."
+            )
 
-            raise ValueError(
-                "The AI model returned an empty response. "
-                f"Finish reason: {finish_reason}. "
-                "Try another available OpenRouter model."
+        if choice.finish_reason == "length":
+            return (
+                "The AI response was cut off because the model "
+                "reached its output limit. Please try again or "
+                "use a model with a higher output-token limit."
             )
 
         return content.strip()
 
     except AuthenticationError:
         return (
-            "Authentication failed. Please check your "
-            "OpenRouter API key in Streamlit Secrets."
+            "OpenRouter authentication failed. "
+            "Check your API key in Streamlit Secrets."
         )
 
     except NotFoundError:
         return (
-            f"Model '{DEFAULT_MODEL}' is unavailable. "
-            "Please check the model ID in src/config.py."
+            f"Model '{DEFAULT_MODEL}' was not found. "
+            "Check the model ID in src/config.py."
         )
 
     except RateLimitError:
         return (
-            "OpenRouter rate limit or credits exceeded. "
+            "OpenRouter rate limit or credit limit reached. "
             "Check your OpenRouter account."
         )
 
