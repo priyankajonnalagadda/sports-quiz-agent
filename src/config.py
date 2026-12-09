@@ -14,26 +14,28 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Load local environment variables
 load_dotenv(BASE_DIR / ".env")
 
-# API key: local .env first, then Streamlit Cloud Secrets
+# Get API key from local environment
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
+# Get API key from Streamlit Cloud Secrets
 if not OPENAI_API_KEY and st is not None:
     try:
         OPENAI_API_KEY = st.secrets["OPENAI_API_KEY"]
     except Exception:
         pass
 
+# Validate API key
 if not OPENAI_API_KEY:
     raise ValueError(
-        "OPENAI_API_KEY is missing. Add it to your .env "
-        "file or Streamlit Cloud Secrets."
+        "OPENAI_API_KEY not found. "
+        "Add it to .env or Streamlit Cloud Secrets."
     )
 
-# OpenRouter API configuration
+# OpenRouter configuration
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
-# Model configuration
-DEFAULT_MODEL = "tencent/hy3"
+# AI model
+DEFAULT_MODEL = "meta/muse-ember-1.1:free"
 
 # ChromaDB configuration
 CHROMA_DB_PATH = str(BASE_DIR / "chroma_db")
