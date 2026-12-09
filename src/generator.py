@@ -1,11 +1,18 @@
 
-from openai import OpenAI, APIError, AuthenticationError, NotFoundError, RateLimitError
+from openai import (
+    OpenAI,
+    APIError,
+    AuthenticationError,
+    NotFoundError,
+    RateLimitError,
+)
 
 from src.config import (
     OPENAI_API_KEY,
     DEFAULT_MODEL,
     OPENROUTER_BASE_URL,
 )
+
 from src.database import search_historical_facts
 from src.search import get_live_news_context
 
@@ -19,26 +26,38 @@ client = OpenAI(
 
 def generate_quiz(sport, difficulty):
     """
-    Generate a sports quiz using historical facts
-    from ChromaDB and latest sports news.
+    Generate four sports quiz questions using:
+    1. Historical facts from ChromaDB
+    2. Latest sports news from DDGS
+    3. OpenRouter LLM
     """
 
     try:
-        # Retrieve historical facts
+        # Step 1: Retrieve historical facts
         historical = search_historical_facts(
             sport=sport,
             query=f"{sport} history records championships",
             n_results=3,
         )
 
-        history_text = "\n".join(historical)
+        if isinstance(historical, list):
+            history_text = "\n".join(str(item) for item in historical)
+        else:
+            history_text = str(historical)
 
-        # Retrieve latest sports news
+        if not history_text.strip():
+            history_text = f"No historical facts found for {sport}."
+
+        # Step 2: Retrieve latest sports news
         latest_news = get_live_news_context(sport)
 
+        if not latest_news:
+            latest_news = f"No recent {sport} news was found."
+
+        # Step 3: Combine retrieved context
         context = f"""
-HISTORICAL FACTS
-----------------
+HISTORICAL SPORTS FACTS
+----------------------
 {history_text}
 
 LATEST SPORTS NEWS
@@ -46,39 +65,47 @@ LATEST SPORTS NEWS
 {latest_news}
 """
 
-        system_prompt = f"""
-You are an expert Sports Quiz Generator.
+        # Step 4: System prompt
+        system_prompt = """
+You are an expert sports quiz generator.
 
-Generate accurate multiple-choice sports questions.
+Create accurate and interesting multiple-choice sports questions.
 
-Use ONLY the supplied context.
-Never invent facts.
+Use the supplied context as your factual source.
+Do not invent statistics, dates, winners, or records.
+
+Return questions in a clear and readable format.
+"""
+
+        # Step 5: User prompt
+        user_prompt = f"""
+Generate exactly 4 multiple-choice quiz questions.
+
+Sport: {sport}
+Difficulty: {difficulty}
+
+Use both historical facts and recent news where relevant.
+
+Follow this exact format:
+
+Question 1: [Question]
+
+A) Option one
+B) Option two
+C) Option three
+D) Option four
+
+Correct Answer: [Option and answer]
+
+Explanation: [Short explanation]
+
+Repeat this format for all 4 questions.
 
 Context:
 {context}
 """
 
-        user_prompt = f"""
-Generate exactly 4 multiple-choice questions.
-
-Sport: {sport}
-Difficulty: {difficulty}
-
-For each question use:
-
-Question:
-A)
-B)
-C)
-D)
-
-Correct Answer:
-
-Explanation:
-
-The explanation must be based only on the supplied context.
-"""
-
+        # Step 6: Call OpenRouter
         response = client.chat.completions.create(
             model=DEFAULT_MODEL,
             messages=[
@@ -92,32 +119,45 @@ The explanation must be based only on the supplied context.
                 },
             ],
             temperature=0.5,
-            max_tokens=1200,
+            max_tokens=1500,
         )
 
-        content = response.choices[0].message.content
+        # Step 7: Extract response
+        if not response.choices:
+            raise ValueError("The AI model returned no choices.")
 
-        if not content:
-            return "The AI returned an empty response. Please try again."
+        choice = response.choices[0]
+        message = choice.message
+        content = message.content
 
-        return content
+        # Step 8: Handle empty response
+        if not content or not content.strip():
+            finish_reason = choice.finish_reason
+
+            raise ValueError(
+                "The AI model returned an empty response. "
+                f"Finish reason: {finish_reason}. "
+                "Try another available OpenRouter model."
+            )
+
+        return content.strip()
 
     except AuthenticationError:
         return (
-            "OpenRouter authentication failed. "
-            "Please check your API key in Streamlit Secrets."
+            "Authentication failed. Please check your "
+            "OpenRouter API key in Streamlit Secrets."
         )
 
     except NotFoundError:
         return (
-            f"Model '{DEFAULT_MODEL}' was not found or is unavailable. "
-            "Please select a currently available OpenRouter model."
+            f"Model '{DEFAULT_MODEL}' is unavailable. "
+            "Please check the model ID in src/config.py."
         )
 
     except RateLimitError:
         return (
-            "OpenRouter rate limit or quota reached. "
-            "Please check your account credits and try again."
+            "OpenRouter rate limit or credits exceeded. "
+            "Check your OpenRouter account."
         )
 
     except APIError as error:
